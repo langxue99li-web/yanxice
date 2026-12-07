@@ -1,0 +1,9 @@
+{
+  "name": "研习册",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-24-bookworm",
+  "postCreateCommand": "npm ci && npm run build",
+  "forwardPorts": [4173],
+  "portsAttributes": {
+    "4173": { "label": "研习册（保持 Private）", "onAutoForward": "notify" }
+  }
+}
