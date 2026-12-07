@@ -24,6 +24,6 @@ npm run dev
 ## 手机私用（GitHub Codespaces）
 
 1. 将源码保存在 **Private** 仓库，不要启用公开的 GitHub Pages。
-2. 从仓库的 **Code → Codespaces** 创建代码空间。等待依赖安装和构建完成，在终端运行 `npm run preview`。
+2. 从仓库的 **Code → Codespaces** 创建代码空间。等待依赖安装和构建完成，预览会自动启动。如果没有启动，可在终端运行 `npm run preview`。
 3. 在 **Ports** 面板确认 `4173` 的可见性为 **Private**，复制转发地址。手机浏览器用同一个 GitHub 账号登录后，可打开这个 HTTPS 地址。代码空间停止后需恢复才能访问；用完可停止以节省计算额度。
 4. 笔记和进度仍按浏览器保存，不会自动从电脑同步到手机。Codespaces 的网页端直接访问你配置的 AI 接口，因此中转站须允许该地址跨域访问。

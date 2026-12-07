@@ -1,7 +1,9 @@
 {
   "name": "研习册",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-24-bookworm",
+  "image": "docker.io/library/node:24-bookworm",
+  "remoteUser": "node",
   "postCreateCommand": "npm ci && npm run build",
+  "postStartCommand": "test \"$CODESPACES\" != true || (nohup npm run preview > /tmp/yanxice-preview.log 2>&1 < /dev/null &)",
   "forwardPorts": [4173],
   "portsAttributes": {
     "4173": { "label": "研习册（保持 Private）", "onAutoForward": "notify" }
