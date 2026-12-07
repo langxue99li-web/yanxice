@@ -8,7 +8,7 @@ import { PetPreview } from './visuals.jsx';
 import { addDays, cnDate, dayDiff, example, flatten, makePlan, matchChoice, normalizeSubject, parseImport } from './core.js';
 
 export const fmt = (n) => String(n).padStart(2,'0');
-export const labels = { today:'课程总览', library:'科目与笔记', practice:'刷题自测', wrong:'错题本', plan:'复习计划', ai:'AI 答疑' };
+export const labels = { today:'课程总览', library:'科目与笔记', practice:'刷题自测', wrong:'错题本', plan:'复习计划', vocab:'背单词', ai:'AI 答疑' };
 export const types = q => q.options.length ? q.answer.length > 1 ? '多选题' : '单选题' : '主观题';
 const math = [remarkMath], katex = [rehypeKatex];
 export const Rich = ({ children }) => <div className="prose"><Markdown disallowedElements={["img"]} remarkPlugins={math} rehypePlugins={katex}>{children}</Markdown></div>;

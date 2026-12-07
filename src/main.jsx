@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, ClipboardCheck, FileUp, Layers, Moon, Search, Settings2, Sun } from 'lucide-react';
 import '@fontsource-variable/newsreader';
@@ -6,13 +6,16 @@ import '@fontsource-variable/newsreader/wght-italic.css';
 import '@fontsource-variable/noto-serif-sc';
 import 'katex/dist/katex.min.css';
 import { politics } from './data.js';
+import { demoWords } from './vocab-data.js';
+import { wordKey } from './vocab.js';
 import { cnDate, dayDiff, flatten } from './core.js';
 import { ChapterList, Empty, Finder, ImportBox, Modal, Practice, Rich, Roadmap, SectionTitle, Settings, Tutor, fmt, labels, presets } from './views.jsx';
 import { ParticleBanner, PetDock } from './visuals.jsx';
 import './styles.css';
 
+const Vocabulary = lazy(() => import('./Vocabulary.jsx'));
 const defaultConfig = {base:presets[0][1],model:presets[0][2]};
-const initial = { subjects:[politics], current:'politics', learned:{}, answers:{}, plans:{}, config:defaultConfig, pet:'auto', closed:true, dark:false };
+const initial = { books:[demoWords], currentBook:demoWords.id, wordProgress:{}, subjects:[politics], current:'politics', learned:{}, answers:{}, plans:{}, config:defaultConfig, pet:'auto', closed:true, dark:false };
 const storage = 'yanxice.v1';
 function initialStore() {
   try { const saved = JSON.parse(localStorage.getItem(storage)); return saved?.subjects?.length ? {...initial,...saved,pet:saved.pet==='penguin'?'whale':saved.pet??initial.pet} : initial; }
@@ -90,11 +93,16 @@ function App() {
       <div className="tools"><button className="pill search" aria-label="全局搜索" onClick={()=>showDialog('search')}><Search size={15}/><span>搜索</span><kbd>Ctrl K</kbd></button><button className="pill closed-tool" aria-pressed={store.closed} onClick={()=>update('closed',!store.closed)} title="闭卷模式：主观题先写下答案再揭晓"><ClipboardCheck size={15}/><span>闭卷模式</span></button><button className="pill settings-tool" aria-label="AI 设置" onClick={openSettings}><Settings2 size={16}/><span>AI 设置</span></button><button className="icon-button theme-tool" aria-label={store.dark?'切换浅色模式':'切换夜间模式'} onClick={()=>update('dark',!store.dark)}>{store.dark?<Sun size={16}/>:<Moon size={16}/>}</button></div>
     </div></header>
     <main className={`main ${page==='today'?'home':'inner'}`}>
-      {page!=='today' && <div className="context-line"><span><i/> 当前科目</span><label><span className="sr-only">切换科目</span><select value={subject.id} onChange={e=>select(e.target.value,page==='lesson'?'library':page)}>{store.subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button className="pill small" onClick={openImport}><FileUp size={14}/> 导入资料</button></div>}
+      {page!=='today' && page!=='vocab' && <div className="context-line"><span><i/> 当前科目</span><label><span className="sr-only">切换科目</span><select value={subject.id} onChange={e=>select(e.target.value,page==='lesson'?'library':page)}>{store.subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button className="pill small" onClick={openImport}><FileUp size={14}/> 导入资料</button></div>}
       {page==='today' ? <Overview key={subject.id} subject={subject} learned={store.learned} answers={store.answers} plan={plan} go={go} openImport={openImport}/>
       : page==='library' ? <><SectionTitle title="科目与" accent="笔记">每门科目都有独立的章节、题库、错题和进度。{subject.description ? ` ${subject.description}` : ''}</SectionTitle><div className="subject-row">{store.subjects.map(s=><button className="pill" key={s.id} aria-pressed={s.id===subject.id} onClick={()=>select(s.id,'library')}><BookOpen size={15}/> {s.name}</button>)}<button className="pill" onClick={openImport}><FileUp size={15}/> 新增科目</button></div><ChapterList subject={subject} learned={store.learned} answers={store.answers} toLesson={toLesson} toPractice={toPractice}/></>
       : page==='lesson' ? <Lesson subject={subject} id={arg} learned={store.learned} toggle={id=>setStore(old=>({...old,learned:{...old.learned,[id]:!old.learned[id]}}))} go={go}/>
       : page==='practice'||page==='wrong' ? quiz
+      : page==='vocab' ? <Suspense fallback={<p className="helper">正在打开单词记忆…</p>}><Vocabulary books={store.books} current={store.currentBook} progress={store.wordProgress} onBook={id=>update('currentBook',id)} onAdd={book=>setStore(old=>({...old,books:[...old.books,book],currentBook:book.id}))} onRate={(id,value)=>setStore(old=>({...old,wordProgress:{...old.wordProgress,[id]:value}}))} onUpdate={(id,items)=>setStore(old=>{
+        const replacements=new Map(items), wordProgress={...old.wordProgress};
+        for(const [previous,next] of items) {const key=wordKey(next.word), from=`${id}:${previous}`; if(key!==previous && wordProgress[from]) {wordProgress[`${id}:${key}`]=wordProgress[from];delete wordProgress[from];}}
+        return {...old,wordProgress,books:old.books.map(b=>b.id===id?{...b,words:b.words.map(w=>replacements.get(wordKey(w.word))||w)}:b)};
+      })} config={store.config} apiKey={apiKey} openSettings={openSettings}/></Suspense>
       : page==='plan' ? <Roadmap key={subject.id} subject={subject} plan={plan} learned={store.learned} answers={store.answers} onUpdate={value=>setStore(old=>({...old,plans:{...old.plans,[subject.id]:value}}))} toLesson={toLesson} toPractice={toPractice} toWrong={toWrong}/>
       : page==='ai' ? <Tutor key={subject.id} subject={subject} config={store.config} apiKey={apiKey} openSettings={openSettings}/>
       : <Empty title="没有找到这个页面" text="可以回到课程总览继续学习。"><button className="pill" onClick={()=>go('today')}>返回总览</button></Empty>}
