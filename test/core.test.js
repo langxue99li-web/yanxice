@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { addDays, cnDate, completionURL, dayDiff, example, makePlan, matchChoice, normalizeSubject, parseImport, petFor } from '../src/core.js';
 import { politics } from '../src/data.js';
 import { pets } from '../src/pets.js';
+import { exceedsFileLimit, PDF_LIMIT_MB, TEXT_LIMIT_MB } from '../src/pdf-library.js';
 
 test('Markdown and text import produce subjects without inventing questions', () => {
   const [s] = parseImport('## 第一章\n### 第一节\n笔记\n## 第二章\n正文', '英语一', 'text');
@@ -28,7 +29,7 @@ test('compatible API supports custom prefixes, full endpoints, and local develop
   assert.throws(()=>completionURL('http://example.com/v1'),/HTTPS/);
 });
 test('four valid original sprites follow model families even under relay aliases', () => {
-  assert.deepEqual(['anthropic/CLAUDE-sonnet','gemini-2.5-flash','openai/gpt-5','deepseek-v4-flash','relay/deep_seek-v3','Deep Seek'].map(petFor),['fox','rabbit','turtle','whale','whale','whale']);
+  assert.deepEqual(['anthropic/CLAUDE-sonnet','gemini-2.5-flash','openai/gpt-5','deepseek-v4-flash','relay/deep_seek-v3','Deep Seek'].map(petFor),['fox','rabbit','owl','whale','whale','whale']);
   for (const {art,colors} of Object.values(pets)) {
     const lines=art.trim().split('\n');
     assert.equal(lines.length,17);
@@ -43,4 +44,13 @@ test('plans honor Beijing dates, available time, and wrong-answer priority', () 
   assert.equal(result.days[0].tasks[0].id,'p1-q1');
   assert.ok(result.days.every(d=>d.minutes<=20));
   assert.ok(result.unscheduled>0);
+});
+
+
+test('PDF size allowance is separate from text and JSON imports',()=>{
+  const bytes=mb=>({size:mb*1024*1024});
+  assert.equal(exceedsFileLimit(bytes(287),true),false);
+  assert.equal(exceedsFileLimit(bytes(PDF_LIMIT_MB),true),false);
+  assert.equal(exceedsFileLimit(bytes(PDF_LIMIT_MB+1),true),true);
+  assert.equal(exceedsFileLimit(bytes(TEXT_LIMIT_MB+1),false),true);
 });

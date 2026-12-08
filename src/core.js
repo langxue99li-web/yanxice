@@ -76,7 +76,7 @@ export function parseImport(source, name, kind) {
 }
 
 export const flatten = (subject, key) => subject.chapters.flatMap(c => c[key].map(item => ({ ...item, chapter: c.title, chapterId: c.id })));
-export const petFor = model => /claude/i.test(model) ? 'fox' : /gemini/i.test(model) ? 'rabbit' : /deep[\s_-]*seek/i.test(model) ? 'whale' : /gpt|chatgpt|(?:^|[/ _-])o[134](?:$|[-:])/i.test(model) ? 'turtle' : 'fox';
+export const petFor = model => /claude/i.test(model) ? 'fox' : /gemini/i.test(model) ? 'rabbit' : /deep[\s_-]*seek/i.test(model) ? 'whale' : /gpt|chatgpt|(?:^|[/ _-])o[134](?:$|[-:])/i.test(model) ? 'owl' : 'fox';
 export const matchChoice = (selected, answer) => selected.length === answer.length && answer.every(a => selected.includes(a));
 
 export function completionURL(base) {

@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { complete } from './ai.js';
 import { PetPreview } from './visuals.jsx';
+import { exceedsFileLimit, explainPDFError, formatPDFSize, PDF_LIMIT_MB, TEXT_LIMIT_MB, savePDF } from './pdf-library.js';
 import { addDays, cnDate, dayDiff, example, flatten, makePlan, matchChoice, normalizeSubject, parseImport } from './core.js';
 
 export const fmt = (n) => String(n).padStart(2,'0');
@@ -21,28 +22,61 @@ export function Modal({ title, dismiss, children }) {
   return <dialog ref={dialog} className="dialog surface" aria-label={title} onCancel={e => { e.preventDefault(); dismiss(); }} onClick={e => { if (e.target === e.currentTarget) dismiss(); }}><div className="dialog-inner"><header className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="关闭" onClick={dismiss}><X size={19}/></button></header>{children}</div></dialog>;
 }
 
-export function ImportBox({ onImport, config, apiKey, openSettings }) {
+export function ImportBox({ onImport, onPDF, subject, config, apiKey, openSettings }) {
   const [kind, setKind] = useState('text'), [name, setName] = useState(''), [source, setSource] = useState(''), [message, setMessage] = useState(''), [preview, setPreview] = useState(null), [busy, setBusy] = useState(false), [fileName,setFileName] = useState('');
-  const tabs = { text:'资料正文', json:'题库 JSON', ai:'AI 整理' };
+  const [pdfFile,setPDFFile]=useState(null), [pdfInfo,setPDFInfo]=useState(null), [pdfProgress,setPDFProgress]=useState(null);
+  const job=useRef();
+  useEffect(()=>()=>job.current?.abort(),[]);
+  const tabs = { pdf:'PDF 原件', text:'资料正文', json:'题库 JSON', ai:'AI 整理' };
+  async function inspect(file, mode) {
+    job.current?.abort();
+    const controller=new AbortController();
+    job.current=controller;
+    setBusy(true);setMessage('');setPDFProgress(null);
+    try {
+      const pdfModule=await import('./pdf.js');
+      if(mode==='pdf') {
+        const {pdf,close}=await pdfModule.openPdf(file,controller.signal);
+        try {if(!controller.signal.aborted)setPDFInfo({pages:pdf.numPages});} finally {await close();}
+      } else {
+        const data=await pdfModule.readPdf(file,{signal:controller.signal,onProgress:(done,total)=>setPDFProgress({done,total})});
+        if(!controller.signal.aborted)setSource(data);
+      }
+    } catch(error) {if(!controller.signal.aborted)setMessage(explainPDFError(error));}
+    finally {if(!controller.signal.aborted){setBusy(false);setPDFProgress(null);}}
+  }
+  function chooseKind(mode) {edit(setKind,mode);}
+  async function submitPDF() {
+    if(!pdfFile||!pdfInfo||busy)return;
+    setBusy(true);setMessage('');
+    try {onPDF(await savePDF(pdfFile,name.trim()||pdfFile.name,subject.id,pdfInfo.pages));}
+    catch(error) {setMessage(explainPDFError(error));}
+    finally {setBusy(false);}
+  }
   function edit(fn, value) { fn(value); setPreview(null); setMessage(''); }
   async function readFile(event) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
-    setMessage(''); setPreview(null);
-    if (file.size > 20 * 1024 * 1024) { setMessage('单个文件请控制在 20 MB 以内。'); return; }
-    const ext = file.name.split('.').at(-1).toLowerCase();
-    if (!['md','txt','json','pdf'].includes(ext)) { setMessage('请选择 MD、TXT、JSON 或 PDF 文件。'); return; }
-    setBusy(true);
-    try {
-      const data = ext === 'pdf' ? await (await import('./pdf.js')).readPdf(file) : await file.text();
-      setSource(data); setFileName(file.name); setName(old => old || file.name.replace(/\.[^.]+$/, ''));
-      setKind(old => ext === 'json' ? 'json' : old === 'ai' ? 'ai' : 'text');
-    } catch (error) { setMessage(error.message || '读取失败'); }
-    finally { setBusy(false); }
+    setMessage('');setPreview(null);setPDFFile(null);setPDFInfo(null);setSource('');setFileName('');
+    const ext=file.name.split('.').at(-1).toLowerCase();
+    if(!['md','txt','json','pdf'].includes(ext)){setMessage('请选择 MD、TXT、JSON 或 PDF 文件。');return;}
+    if(exceedsFileLimit(file,ext==='pdf')){setMessage(ext==='pdf'?`单份 PDF 最大 ${PDF_LIMIT_MB} MB。`:`文本和 JSON 最大 ${TEXT_LIMIT_MB} MB。`);return;}
+    setFileName(file.name);
+    const baseName=file.name.replace(/\.[^.]+$/,'').slice(0,48);
+    setName(old=>ext==='pdf'?baseName:old||baseName);
+    if(ext==='pdf') {
+      setPDFFile(file);setKind('pdf');await inspect(file,'pdf');return;
+    }
+    setKind(old=>ext==='json'?'json':old==='ai'?'ai':'text');setBusy(true);
+    try {setSource(await file.text());}
+    catch(error){setMessage(error.message||'读取失败');}
+    finally {setBusy(false);}
   }
   async function prepare(e) {
-    e.preventDefault(); setMessage(''); setPreview(null); setBusy(true);
+    e.preventDefault();
+    if(kind==='pdf'){await submitPDF();return;}
+    setMessage('');setPreview(null);setBusy(true);
     try {
       if (!source.trim()) throw new Error('请先上传文件或粘贴资料。');
       if (kind === 'ai') {
@@ -60,15 +94,17 @@ export function ImportBox({ onImport, config, apiKey, openSettings }) {
     finally { setBusy(false); }
   }
   return <form className="stack" onSubmit={prepare}>
-    <p className="helper">Markdown、TXT、文字型 PDF 生成章节笔记；JSON 可一次导入多个科目和题库。</p>
-    <div className="segmented">{Object.entries(tabs).map(([id,label]) => <button type="button" key={id} disabled={busy} aria-pressed={kind===id} onClick={() => edit(setKind,id)}>{label}</button>)}</div>
-    {kind !== 'json' && <label>科目名称<input required maxLength={48} placeholder="如：英语一、数学一、408 计算机基础" value={name} disabled={busy} onChange={e => edit(setName,e.target.value)}/></label>}
+    <p className="helper">PDF 原件（含扫描版）单份可达 {PDF_LIMIT_MB} MB，保存在此浏览器。Markdown、TXT 可转为笔记，JSON 可导入题库。</p>
+    <div className="segmented">{Object.entries(tabs).map(([id,label]) => <button type="button" key={id} disabled={busy} aria-pressed={kind===id} onClick={() => chooseKind(id)}>{label}</button>)}</div>
+    {kind !== 'json' && <label>{kind==='pdf'?'资料标题':'科目名称'}<input required={kind!=='pdf'} maxLength={48} placeholder="如：英语一、数学一、408 计算机基础" value={name} disabled={busy} onChange={e => edit(setName,e.target.value)}/></label>}
     <div className="upload-row"><label className="upload-button"><FileUp size={16}/>{fileName || '选择资料文件'}<input type="file" aria-label="选择资料文件" accept=".md,.txt,.json,.pdf" disabled={busy} onChange={readFile}/></label>{kind === 'json' && <button type="button" className="pill" disabled={busy} onClick={() => edit(setSource,JSON.stringify(example,null,2))}>载入范例</button>}</div>
-    <label>{kind==='json' ? 'JSON 内容' : '资料内容'}<textarea rows={7} required value={source} disabled={busy} placeholder={kind==='json' ? '粘贴科目对象、科目数组，或 {"subjects":[…]}' : '复制讲义或笔记。Markdown 的 ## 可分章，### 可分节。'} onChange={e => edit(setSource,e.target.value)}/></label>
+    {kind==='pdf'?<div className="import-preview"><strong>保存到 {subject.name}</strong><p>{pdfInfo&&pdfFile?`${pdfInfo.pages} 页 · ${formatPDFSize(pdfFile.size)}`:'选择 PDF 后可直接保存、逐页阅读。'}</p></div>:<label>{kind==='json' ? 'JSON 内容' : '资料内容'}<textarea rows={7} required value={source} disabled={busy} placeholder={kind==='json' ? '粘贴科目对象、科目数组，或 {"subjects":[…]}' : '复制讲义或笔记。Markdown 的 ## 可分章，### 可分节。'} onChange={e => edit(setSource,e.target.value)}/></label>}
+    {pdfFile&&['text','ai'].includes(kind)&&<div className="button-row"><button type="button" className="pill" disabled={busy} onClick={()=>inspect(pdfFile,kind)}>提取 PDF 文字</button></div>}
+    {pdfProgress&&<div className="pdf-progress" role="status"><span>已读取 {pdfProgress.done} / {pdfProgress.total} 页</span><progress max={pdfProgress.total} value={pdfProgress.done}/></div>}
     {kind==='ai' && <p className="helper">预览时，本段资料将发送至你配置的模型端点。{!apiKey && <button className="text-button" type="button" onClick={openSettings}>先填写 AI 配置</button>}</p>}
     {message && <p className="error-note" role="alert">{message}</p>}
     {preview && <div className="import-preview" role="status"><strong>待导入 {preview.length} 个科目</strong>{preview.map(s => <p key={s.id}>{s.name} · {s.chapters.length} 章 · {flatten(s,'lessons').length} 小节 · {flatten(s,'questions').length} 题</p>)}</div>}
-    <div className="button-row"><button className={preview?'pill':'pill primary'} disabled={busy}>{busy ? '处理中…' : kind==='ai' ? 'AI 整理并预览' : '预览导入'}</button>{preview && <button type="button" className="pill primary" onClick={() => onImport(preview)}>确认导入 <ArrowRight size={16}/></button>}</div>
+    <div className="button-row"><button className={preview?'pill':'pill primary'} disabled={busy||(kind==='pdf'&&!pdfInfo)}>{busy?'处理中…':kind==='pdf'?'保存并阅读 PDF':kind==='ai'?'AI 整理并预览':'预览导入'}</button>{preview && <button type="button" className="pill primary" onClick={() => onImport(preview)}>确认导入 <ArrowRight size={16}/></button>}</div>
   </form>;
 }
 

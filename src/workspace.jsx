@@ -59,7 +59,7 @@ export function WorkspaceNav({ current, closed, dark, onSearch, onSettings, togg
   </>;
 }
 
-export function Overview({ subject, subjects, selectSubject, learned, answers, plan, wordBook, wordProgress, openImport, go }) {
+export function Overview({ subject, subjects, selectSubject, learned, answers, plan, wordBook, files, wordProgress, openImport, go }) {
   const lessons=flatten(subject,'lessons'), questions=flatten(subject,'questions');
   const read=lessons.filter(l=>learned[l.id]).length;
   const correct=questions.filter(q=>answers[q.id]==='correct').length;
@@ -101,6 +101,7 @@ export function Overview({ subject, subjects, selectSubject, learned, answers, p
         <button onClick={()=>go('wrong')}><span className="quick-icon mistakes"><ChartNoAxesColumn size={21}/></span><span><strong>错题回练</strong><small>{wrong} 题待回练</small></span><ArrowRight size={17}/></button>
       </div>
     </section>
+    {files.length>0&&<section className="dashboard-section" aria-label="科目 PDF"><div className="dashboard-section-head"><h2>科目 PDF</h2><button className="text-button" onClick={()=>go('library')}>查看全部 <ArrowRight size={15}/></button></div><div className="pdf-files">{files.slice(-3).reverse().map(file=><button key={file.id} className="surface pdf-file-row" onClick={()=>go('pdf/'+file.id)}><BookOpen size={18}/><span><strong>{file.title}</strong><small>读到第 {file.page} / {file.pages} 页</small></span><ArrowRight size={16}/></button>)}</div></section>}
     <section className="dashboard-section" aria-label="章节目录">
       <div className="dashboard-section-head"><h2>章节目录</h2><button className="text-button" onClick={()=>go('library')}>管理科目 <ArrowRight size={15}/></button></div>
       <ChapterList subject={subject} learned={learned} answers={answers} toLesson={id=>go('lesson/'+id)} toPractice={id=>go('practice/'+id)}/>

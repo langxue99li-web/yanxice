@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, AudioLines, BookOpenText, Check, FileUp, Layers, Link2, PencilLine, Repeat2, Search, Sparkles, Volume2 } from 'lucide-react';
 import { complete } from './ai.js';
 import { cnDate } from './core.js';
+import { exceedsFileLimit, PDF_LIMIT_MB, TEXT_LIMIT_MB } from './pdf-library.js';
 import { hasMemory, mergeWord, normalizeWord, parseWordList, readAIWords, reviewWord, wordKey } from './vocab.js';
 import { Empty, Modal, SectionTitle } from './views.jsx';
 import './vocab.css';
@@ -12,19 +13,25 @@ const parseLimit=5000;
 
 function WordImport({ config, apiKey, onImport }) {
   const [source,setSource]=useState(''), [name,setName]=useState(''), [file,setFile]=useState(''), [result,setResult]=useState(null), [excluded,setExcluded]=useState(()=>new Set()), [busy,setBusy]=useState(''), [message,setMessage]=useState('');
+  const reading=useRef();
+  useEffect(()=>()=>reading.current?.abort(),[]);
   const shown=result?.slice(0,30)||[];
   const count=result?.filter(card=>!excluded.has(wordKey(card.word))).length||0;
   function edit(value) {setSource(value);setResult(null);setExcluded(new Set());setMessage('');}
   async function load(e) {
     const input=e.target.files[0]; e.target.value='';
     if (!input) return;
-    if (!/\.(pdf|txt|md)$/i.test(input.name) || input.size>20*1024*1024) {setMessage('请选用不超过 20 MB 的 PDF、TXT 或 Markdown 文件。');return;}
+    const isPDF=/\.pdf$/i.test(input.name);
+    if (!/\.(pdf|txt|md)$/i.test(input.name)||exceedsFileLimit(input,isPDF)) {setMessage(`请选择 ${PDF_LIMIT_MB} MB 以内的 PDF，或 ${TEXT_LIMIT_MB} MB 以内的 TXT、Markdown。`);return;}
+    const controller=new AbortController();
+    reading.current=controller;
     setBusy('正在读取文件…'); setMessage('');
     try {
-      const text = /\.pdf$/i.test(input.name) ? await (await import('./pdf.js')).readPdf(input,{wordList:true}) : await input.text();
+      const text=isPDF?await (await import('./pdf.js')).readPdf(input,{wordList:true,signal:controller.signal,onProgress:(done,total)=>{if(done===total||done%5===0)setBusy(`正在提取文字 · ${done}/${total} 页`);}}):await input.text();
+      if(controller.signal.aborted)return;
       edit(text); setFile(input.name); setName(old=>old||input.name.replace(/\.[^.]+$/,'').slice(0,48));
-    } catch(err) {setMessage(err.message);}
-    finally {setBusy('');}
+    } catch(err) {if(!controller.signal.aborted)setMessage(err.message);}
+    finally {if(!controller.signal.aborted)setBusy('');}
   }
   async function preview(ai=false) {
     setResult(null);setExcluded(new Set());setMessage('');

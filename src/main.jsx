@@ -1,22 +1,25 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, BookOpen, Check, FileUp } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, Check, FileText, FileUp } from 'lucide-react';
 import '@fontsource-variable/newsreader';
 import 'katex/dist/katex.min.css';
 import { politics } from './data.js';
 import { demoWords } from './vocab-data.js';
 import { wordKey } from './vocab.js';
+import { formatPDFSize, listPDFs, savePDFPage } from './pdf-library.js';
+import './pdf-reader.css';
 import { flatten } from './core.js';
 import { ChapterList, Empty, Finder, ImportBox, Modal, Practice, Rich, Roadmap, SectionTitle, Settings, Tutor, fmt, presets } from './views.jsx';
 import { Overview, WorkspaceNav } from './workspace.jsx';
 import './styles.css';
 
+const PDFReader = lazy(() => import('./PDFReader.jsx'));
 const Vocabulary = lazy(() => import('./Vocabulary.jsx'));
 const defaultConfig = {base:presets[0][1],model:presets[0][2]};
 const initial = { books:[demoWords], currentBook:demoWords.id, wordProgress:{}, subjects:[politics], current:'politics', learned:{}, answers:{}, plans:{}, config:defaultConfig, pet:'auto', closed:true, dark:false };
 const storage = 'yanxice.v1';
 function initialStore() {
-  try { const saved = JSON.parse(localStorage.getItem(storage)); return saved?.subjects?.length ? {...initial,...saved,pet:saved.pet==='penguin'?'whale':saved.pet??initial.pet} : initial; }
+  try { const saved = JSON.parse(localStorage.getItem(storage)); return saved?.subjects?.length ? {...initial,...saved,pet:({penguin:'whale',turtle:'owl'}[saved.pet]||saved.pet)??initial.pet} : initial; }
   catch { return initial; }
 }
 const getRoute = () => location.hash.replace(/^#\/?/,'') || 'today';
@@ -30,12 +33,21 @@ function Lesson({ subject, id, learned, toggle, go }) {
 
 function App() {
   const [store,setStore] = useState(initialStore), [route,setRoute] = useState(getRoute), [dialog,showDialog] = useState(null), [apiKey,setKey] = useState(''), [notice,setNotice] = useState(''), [storageFailed,setStorageFailed] = useState(false);
-  const subject = store.subjects.find(s=>s.id===store.current) || store.subjects[0];
+  const [documents,setDocuments]=useState(null), [documentError,setDocumentError]=useState('');
+  const [page,arg,item] = route.split('/');
+  const selectedPDF=page==='pdf'?documents?.find(entry=>entry.id===arg):null;
+  const subject=store.subjects.find(s=>s.id===(selectedPDF?.subjectId||store.current))||store.subjects[0];
+  const subjectPDFs=documents?.filter(entry=>entry.subjectId===subject.id)||[];
+  useEffect(()=>{
+    let active=true;
+    listPDFs().then(files=>{if(active)setDocuments(old=>[...new Map([...files,...(old||[])].map(file=>[file.id,file])).values()]);})
+      .catch(()=>{if(active){setDocumentError('无法读取浏览器里的 PDF 资料。');setDocuments(old=>old||[]);}});
+    return ()=>{active=false;};
+  },[]);
   const book = store.books.find(item=>item.id===store.currentBook) || store.books[0];
   const savedPlan = store.plans[subject.id];
   const plan = Number.isFinite(Date.parse(savedPlan?.date)) && Number.isInteger(savedPlan.minutes) && savedPlan.minutes >= 15 ? savedPlan : null;
-  const [page,arg,item] = route.split('/');
-  const highlighted=page==='lesson'?'library':page;
+  const highlighted=['lesson','pdf'].includes(page)?'library':page;
   useEffect(()=>{ try {localStorage.setItem(storage,JSON.stringify(store)); setStorageFailed(false);} catch {setStorageFailed(true);} },[store]);
   useEffect(()=>{ document.documentElement.dataset.theme = store.dark ? 'dark' : 'light'; },[store.dark]);
   useEffect(()=>{ const listener=()=>{setRoute(getRoute());window.scrollTo(0,0);}; window.addEventListener('hashchange',listener); return ()=>window.removeEventListener('hashchange',listener); },[]);
@@ -47,6 +59,11 @@ function App() {
   function record(id,correct) {setStore(old=>({...old,answers:{...old.answers,[id]:correct?'correct':'wrong'}}));}
   function openSettings() {showDialog('settings');}
   function openImport() {showDialog('import');}
+  function openPDF(entry) {setDocuments(old=>[...(old||[]),entry]);showDialog(null);setNotice('PDF 原件已保存在此浏览器');go('pdf/'+entry.id);}
+  function recordPage(id,next) {
+    setDocuments(old=>old.map(entry=>entry.id===id?{...entry,page:next}:entry));
+    savePDFPage(id,next).catch(()=>setNotice('本次页码未能保存'));
+  }
   function toPractice(id) {go('practice/'+id);}
   function toLesson(id) {go('lesson/'+id);}
   function toWrong(id) {go('wrong/q/'+id);}
@@ -58,10 +75,11 @@ function App() {
       toggleClosed={()=>update('closed',!store.closed)}
       pet={{model:store.config.model, mode:store.pet, onMode:value=>update('pet',value), onSettings:openSettings}}/>
     <main className={`main ${page==='today'?'home':'inner'}`}>
-      {page!=='today' && page!=='vocab' && <div className="context-line"><span><i/> 当前科目</span><label><span className="sr-only">切换科目</span><select value={subject.id} onChange={e=>select(e.target.value,page==='lesson'?'library':page)}>{store.subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button className="pill small" onClick={openImport}><FileUp size={14}/> 导入资料</button></div>}
+      {!['today','vocab','pdf'].includes(page) && <div className="context-line"><span><i/> 当前科目</span><label><span className="sr-only">切换科目</span><select value={subject.id} onChange={e=>select(e.target.value,page==='lesson'?'library':page)}>{store.subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button className="pill small" onClick={openImport}><FileUp size={14}/> 导入资料</button></div>}
       {page==='today' ? <Overview subject={subject} subjects={store.subjects} selectSubject={id=>select(id,'today')} learned={store.learned} answers={store.answers}
-        plan={plan} go={go} openImport={openImport} wordBook={book} wordProgress={word=>store.wordProgress[`${book.id}:${wordKey(word.word)}`]}/>
-      : page==='library' ? <><SectionTitle title="科目与" accent="笔记">每门科目都有独立的章节、题库、错题和进度。{subject.description ? ` ${subject.description}` : ''}</SectionTitle><div className="subject-row">{store.subjects.map(s=><button className="pill" key={s.id} aria-pressed={s.id===subject.id} onClick={()=>select(s.id,'library')}><BookOpen size={15}/> {s.name}</button>)}<button className="pill" onClick={openImport}><FileUp size={15}/> 新增科目</button></div><ChapterList subject={subject} learned={store.learned} answers={store.answers} toLesson={toLesson} toPractice={toPractice}/></>
+        plan={plan} go={go} openImport={openImport} wordBook={book} files={subjectPDFs} wordProgress={word=>store.wordProgress[`${book.id}:${wordKey(word.word)}`]}/>
+      : page==='library' ? <><SectionTitle title="科目与" accent="笔记">每门科目都有独立的章节、题库、错题和进度。{subject.description ? ` ${subject.description}` : ''}</SectionTitle><div className="subject-row">{store.subjects.map(s=><button className="pill" key={s.id} aria-pressed={s.id===subject.id} onClick={()=>select(s.id,'library')}><BookOpen size={15}/> {s.name}</button>)}<button className="pill" onClick={openImport}><FileUp size={15}/> 新增科目</button></div>{subjectPDFs.length>0&&<section className="pdf-files" aria-label="PDF 原件"><h2>PDF 原件</h2>{subjectPDFs.map(file=><button key={file.id} className="surface pdf-file-row" onClick={()=>go('pdf/'+file.id)}><FileText size={20}/><span><strong>{file.title}</strong><small>{file.pages} 页 · {formatPDFSize(file.bytes)} · 读到第 {file.page} 页</small></span><ArrowRight size={16}/></button>)}</section>}{documentError&&<p className="error-note" role="status">{documentError}</p>}<ChapterList subject={subject} learned={store.learned} answers={store.answers} toLesson={toLesson} toPractice={toPractice}/></>
+      : page==='pdf' ? documents===null ? <p className="helper" role="status">正在读取 PDF 资料…</p> : <Suspense fallback={<p className="helper">正在打开阅读器…</p>}><PDFReader key={arg} entry={selectedPDF} onPage={recordPage} goBack={()=>select(subject.id,'library')}/></Suspense>
       : page==='lesson' ? <Lesson subject={subject} id={arg} learned={store.learned} toggle={id=>setStore(old=>({...old,learned:{...old.learned,[id]:!old.learned[id]}}))} go={go}/>
       : page==='practice'||page==='wrong' ? quiz
       : page==='vocab' ? <Suspense fallback={<p className="helper">正在打开单词记忆…</p>}><Vocabulary books={store.books} current={store.currentBook} progress={store.wordProgress} onBook={id=>update('currentBook',id)} onAdd={book=>setStore(old=>({...old,books:[...old.books,book],currentBook:book.id}))} onRate={(id,value)=>setStore(old=>({...old,wordProgress:{...old.wordProgress,[id]:value}}))} onUpdate={(id,items)=>setStore(old=>{
@@ -79,7 +97,7 @@ function App() {
     {dialog && <Modal key={dialog} title={{search:'全局搜索',settings:'AI 连接设置',import:'导入备考资料'}[dialog]} dismiss={()=>showDialog(null)}>
       {dialog==='search' ? <Finder subjects={store.subjects} open={(id,next)=>{select(id,next);showDialog(null);}}/>
       : dialog==='settings' ? <Settings config={store.config} apiKey={apiKey} save={saveConfig}/>
-      : <ImportBox config={store.config} apiKey={apiKey} openSettings={openSettings} onImport={items=>{setStore(old=>({...old,subjects:[...old.subjects,...items],current:items[0].id}));showDialog(null);setNotice(`已导入 ${items.length} 个科目`);go('library');}}/>}
+      : <ImportBox subject={subject} onPDF={openPDF} config={store.config} apiKey={apiKey} openSettings={openSettings} onImport={items=>{setStore(old=>({...old,subjects:[...old.subjects,...items],current:items[0].id}));showDialog(null);setNotice(`已导入 ${items.length} 个科目`);go('library');}}/>}
     </Modal>}
   </>;
 }

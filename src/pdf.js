@@ -1,5 +1,7 @@
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
+import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport } from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+const resources=new URL('./pdfjs/',document.baseURI);
 
 GlobalWorkerOptions.workerSrc = worker;
 
@@ -22,19 +24,63 @@ function vocabularyLines(items) {
   return lines.join('\n');
 }
 
-export async function readPdf(file,{wordList=false}={}) {
-  const task = getDocument({ data: await file.arrayBuffer() });
+// File and IndexedDB Blob inputs are read on demand, with no whole-file copy on the main thread.
+export async function openPdf(file, signal) {
+  const chunkSize=256*1024;
+  const first=new Uint8Array(await file.slice(0,chunkSize).arrayBuffer());
+  signal?.throwIfAborted();
+  let stopped=false;
+  const failed=Promise.withResolvers();
+  const range=new PDFDataRangeTransport(file.size,first,true);
+  const task=getDocument({range,rangeChunkSize:chunkSize,disableAutoFetch:true,disableStream:true,isEvalSupported:false,
+    cMapUrl:new URL('cmaps/',resources).href, standardFontDataUrl:new URL('standard_fonts/',resources).href,
+    wasmUrl:new URL('wasm/',resources).href, iccUrl:new URL('iccs/',resources).href});
+  let closing;
+  const close=()=>{
+    stopped=true;
+    signal?.removeEventListener('abort',abort);
+    return closing??=task.destroy().catch(()=>{});
+  };
+  const abort=()=>{void close();};
+  range.abort=()=>{stopped=true;};
+  range.requestDataRange=(begin,end)=>{
+    file.slice(begin,end).arrayBuffer().then(buffer=>{
+      if(!stopped)range.onDataRange(begin,new Uint8Array(buffer));
+    }).catch(error=>{
+      if(!stopped){failed.reject(error);void close();}
+    });
+  };
+  signal?.addEventListener('abort',abort,{once:true});
   try {
-    const pdf = await task.promise;
+    const pdf=await Promise.race([task.promise,failed.promise]);
+    return {pdf,close};
+  } catch(error) {
+    await close();
+    throw error;
+  }
+}
+
+export async function readPdf(file,{wordList=false,maxChars=750_000,onProgress,signal}={}) {
+  const {pdf,close}=await openPdf(file,signal);
+  try {
     const pages = [];
-    for (let n = 1; n <= pdf.numPages; n++) {
-      const page = await pdf.getPage(n);
-      const { items } = await page.getTextContent();
-      const content=wordList?vocabularyLines(items):items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join('').trim();
-      if (content) pages.push(`### 第 ${n} 页\n${content}`);
-      page.cleanup();
+    let total=0;
+    for(let n=1;n<=pdf.numPages;n++) {
+      signal?.throwIfAborted();
+      const page=await pdf.getPage(n);
+      try {
+        const {items}=await page.getTextContent();
+        const content=wordList?vocabularyLines(items):items.map(item=>'str' in item?item.str+(item.hasEOL?'\n':''):'').join('').trim();
+        if(content) {
+          const block=`### 第 ${n} 页\n${content}`;
+          total+=block.length+2;
+          if(total>maxChars)throw new Error(wordList?'词表文字过多，请按章节拆分后导入。':'全文超过笔记导入容量。可以直接保存 PDF 原件逐页阅读。');
+          pages.push(block);
+        }
+      } finally {page.cleanup();}
+      onProgress?.(n,pdf.numPages);
     }
-    if (!pages.length) throw new Error('这个 PDF 没有可提取文字。请先 OCR，再导入 PDF 或文本。');
+    if(!pages.length)throw new Error(wordList?'这个 PDF 没有可提取文字。请先 OCR，再导入 PDF 或文本。':'这个 PDF 没有可提取文字。请选择「PDF 原件」，可直接阅读扫描页。');
     return pages.join('\n\n');
-  } finally { await task.destroy(); }
+  } finally {await close();}
 }

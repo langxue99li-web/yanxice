@@ -1,4 +1,10 @@
 import { defineConfig } from 'vite';
+import { cpSync, createReadStream, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+
+const pdfRoot=dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+const pdfFolders=['cmaps','standard_fonts','wasm','iccs'];
 import { completionURL } from './src/core.js';
 
 // Only the local desktop preview relays requests; static builds use direct browser requests.
@@ -40,4 +46,20 @@ function relay(req, res, next) {
 const codespaceHost = process.env.CODESPACE_NAME && process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
   ? `${process.env.CODESPACE_NAME}-4173.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}` : null;
 
-export default defineConfig({ preview: { allowedHosts: codespaceHost ? [codespaceHost] : [] }, base: './', plugins: [{ name: 'local-completions-relay', configureServer(server) { server.middlewares.use(relay); }, configurePreviewServer(server) { server.middlewares.use(relay); } }] });
+const pdfAssets={
+  name:'pdfjs-local-resources',
+  configureServer(server) {
+    const files=new Map(pdfFolders.flatMap(folder=>readdirSync(resolve(pdfRoot,folder)).map(file=>[`/pdfjs/${folder}/${file}`,resolve(pdfRoot,folder,file)])));
+    server.middlewares.use((req,res,next)=>{
+      const path=files.get(req.url);
+      if(!path)return next();
+      res.setHeader('Content-Type',path.endsWith('.wasm')?'application/wasm':path.endsWith('.js')?'application/javascript':'application/octet-stream');
+      createReadStream(path).on('error',next).pipe(res);
+    });
+  },
+  writeBundle(options) {
+    for(const folder of pdfFolders)cpSync(resolve(pdfRoot,folder),resolve(options.dir,'pdfjs',folder),{recursive:true});
+  }
+};
+
+export default defineConfig({ preview: { allowedHosts: codespaceHost ? [codespaceHost] : [] }, base: './', plugins: [pdfAssets, { name: 'local-completions-relay', configureServer(server) { server.middlewares.use(relay); }, configurePreviewServer(server) { server.middlewares.use(relay); } }] });
